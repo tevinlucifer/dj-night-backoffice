@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # DJ Night Backoffice
 
 This backoffice uses Firebase Authentication for staff sign-in and Cloud Firestore for ticket orders. Payments are confirmed manually by hotel staff.
@@ -24,3 +25,6 @@ npm run dev
 ```
 
 The dashboard's Firebase Auth session is kept in memory and cleared when you log out or reload/close the tab. Staff can change only the `status` field on a ticket order.
+=======
+# dj-night-backoffice
+>>>>>>> 5170a88206ce218c79729a0a1b57e445d68094a0

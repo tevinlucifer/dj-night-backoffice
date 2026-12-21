@@ -17,6 +17,8 @@ import {
 } from 'firebase/firestore'
 import { firebaseAuth, firestore, isFirebaseConfigured } from './firebase'
 
+const TICKET_PRICE_LKR = 3000
+
 const email = ref('')
 const password = ref('')
 const staffEmail = ref('')
@@ -33,15 +35,15 @@ const updatingIds = ref([])
 const isConfigured = isFirebaseConfigured
 
 const filteredBookings = computed(() => {
-  const query = search.value.trim().toLowerCase()
+  const queryText = search.value.trim().toLowerCase()
 
   return bookings.value.filter((booking) => {
     const matchesStatus = statusFilter.value === 'all' || booking.status === statusFilter.value
-    const matchesQuery = !query || [
+    const matchesQuery = !queryText || [
       booking.customer_name,
       booking.email,
       booking.phone,
-    ].some((value) => value.toLowerCase().includes(query))
+    ].some((value) => String(value || '').toLowerCase().includes(queryText))
 
     return matchesStatus && matchesQuery
   })
@@ -49,14 +51,33 @@ const filteredBookings = computed(() => {
 
 const pendingCount = computed(() => bookings.value.filter((booking) => booking.status === 'pending').length)
 const paidCount = computed(() => bookings.value.filter((booking) => booking.status === 'paid').length)
-const ticketCount = computed(() => bookings.value.reduce((sum, booking) => sum + booking.quantity, 0))
+const ticketCount = computed(() => bookings.value.reduce((sum, booking) => sum + Number(booking.quantity || 0), 0))
+
+function getOrderTotal(booking) {
+  const qty = Number(booking.quantity ?? 0)
+  const unitPrice = Number(booking.ticket_price ?? booking.unit_price_lkr ?? TICKET_PRICE_LKR)
+  const rawTotal = booking.total_lkr ?? booking.total_amount ?? booking.total
+  const parsed = Number(rawTotal)
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : qty * unitPrice
+}
 
 function formatCurrency(value) {
-  return `LKR ${Number(value).toLocaleString('en-LK')}`
+  const amount = Number(value)
+  return `LKR ${(Number.isFinite(amount) ? Math.max(0, amount) : 0).toLocaleString('en-LK')}`
 }
 
 function formatDate(value) {
-  return new Date(value).toLocaleString('en-LK', {
+  if (!value) return 'Just now'
+  const date =
+    typeof value?.toDate === 'function'
+      ? value.toDate()
+      : value?.seconds
+        ? new Date(value.seconds * 1000)
+        : new Date(value)
+
+  if (Number.isNaN(date.getTime())) return 'Just now'
+
+  return date.toLocaleString('en-LK', {
     dateStyle: 'medium',
     timeStyle: 'short',
   })
@@ -127,6 +148,49 @@ async function updateStatus(booking, status) {
   } catch (error) {
     console.error('Could not update ticket order', error)
     dashboardError.value = 'The ticket status was not changed. Check Firestore rules and try again.'
+  } finally {
+    updatingIds.value = updatingIds.value.filter((id) => id !== booking.id)
+  }
+}
+
+async function adjustTicketQuantity(booking, delta) {
+  const currentQty = Number(booking.quantity ?? 1)
+  const nextQty = currentQty + delta
+  if (nextQty < 1 || nextQty > 20) return
+
+  const unitPrice = Number(booking.ticket_price ?? booking.unit_price_lkr ?? TICKET_PRICE_LKR)
+  const currentTotal = getOrderTotal(booking)
+  const nextTotal = nextQty * unitPrice
+  const actionLabel = delta > 0 ? 'increase' : 'reduce'
+
+  const confirmed = window.confirm(
+    `Confirm ${actionLabel} tickets for ${booking.customer_name || 'this guest'}?\n` +
+      `Tickets: ${currentQty} → ${nextQty}\n` +
+      `Order total: ${formatCurrency(currentTotal)} → ${formatCurrency(nextTotal)}`,
+  )
+  if (!confirmed) return
+
+  dashboardError.value = ''
+  updatingIds.value = [...updatingIds.value, booking.id]
+
+  try {
+    await updateDoc(doc(firestore, 'ticket_bookings', booking.id), {
+      quantity: nextQty,
+      ticket_price: unitPrice,
+      total_lkr: nextTotal,
+      total_amount: nextTotal,
+    })
+
+    const current = bookings.value.find((item) => item.id === booking.id)
+    if (current) {
+      current.quantity = nextQty
+      current.ticket_price = unitPrice
+      current.total_lkr = nextTotal
+      current.total_amount = nextTotal
+    }
+  } catch (error) {
+    console.error('Could not update ticket quantity', error)
+    dashboardError.value = 'The ticket quantity was not changed. Check Firestore rules and try again.'
   } finally {
     updatingIds.value = updatingIds.value.filter((id) => id !== booking.id)
   }
@@ -253,10 +317,34 @@ async function logout() {
             </thead>
             <tbody>
               <tr v-for="booking in filteredBookings" :key="booking.id">
-                <td data-label="Guest"><strong class="guest-name">{{ booking.customer_name }}</strong><small class="order-id">#{{ booking.id.slice(0, 8).toUpperCase() }}</small></td>
-                <td data-label="Contact"><a :href="`mailto:${booking.email}`">{{ booking.email }}</a><a :href="`tel:${booking.phone}`">{{ booking.phone }}</a></td>
-                <td data-label="Tickets">{{ booking.quantity }}</td>
-                <td data-label="Order total"><strong>{{ formatCurrency(booking.total_amount) }}</strong></td>
+                <td data-label="Guest">
+                  <strong class="guest-name">{{ booking.customer_name }}</strong>
+                  <small class="order-id">#{{ booking.id.slice(0, 8).toUpperCase() }}</small>
+                </td>
+                <td data-label="Contact">
+                  <a :href="`mailto:${booking.email}`">{{ booking.email }}</a>
+                  <a :href="`tel:${booking.phone}`">{{ booking.phone }}</a>
+                </td>
+                <td data-label="Tickets">
+                  <div class="qty-controls" aria-label="Adjust ticket count">
+                    <button
+                      type="button"
+                      class="qty-button"
+                      :disabled="updatingIds.includes(booking.id) || Number(booking.quantity) <= 1"
+                      :aria-label="`Reduce tickets for ${booking.customer_name}`"
+                      @click="adjustTicketQuantity(booking, -1)"
+                    >−</button>
+                    <span class="qty-value">{{ booking.quantity }}</span>
+                    <button
+                      type="button"
+                      class="qty-button"
+                      :disabled="updatingIds.includes(booking.id) || Number(booking.quantity) >= 20"
+                      :aria-label="`Increase tickets for ${booking.customer_name}`"
+                      @click="adjustTicketQuantity(booking, 1)"
+                    >+</button>
+                  </div>
+                </td>
+                <td data-label="Order total"><strong>{{ formatCurrency(getOrderTotal(booking)) }}</strong></td>
                 <td data-label="Date received">{{ formatDate(booking.created_at) }}</td>
                 <td data-label="Payment status">
                   <select

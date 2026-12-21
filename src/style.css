@@ -537,6 +537,42 @@ td a:hover {
   letter-spacing: 0.06em;
 }
 
+.qty-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qty-button {
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  border: 1px solid rgba(211, 174, 97, 0.38);
+  border-radius: 4px;
+  color: var(--gold-pale);
+  background: #102b21;
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.qty-button:hover:not(:disabled) {
+  border-color: var(--gold);
+  background: rgba(211, 174, 97, 0.14);
+}
+
+.qty-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.4;
+}
+
+.qty-value {
+  min-width: 18px;
+  text-align: center;
+  font-weight: 600;
+}
+
 .status-select {
   min-height: 34px;
   max-width: 155px;

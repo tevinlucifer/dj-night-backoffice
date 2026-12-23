@@ -145,6 +145,24 @@ async function updateStatus(booking, status) {
     await updateDoc(doc(firestore, 'ticket_bookings', booking.id), { status })
     const current = bookings.value.find((item) => item.id === booking.id)
     if (current) current.status = status
+
+    if (status === 'paid') {
+      const response = await fetch('/api/confirm-email', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: booking.id,
+          email: booking.email,
+          customer_name: booking.customer_name,
+          quantity: booking.quantity,
+          total_lkr: getOrderTotal(booking),
+        }),
+      })
+
+      if (!response.ok) {
+        dashboardError.value = `Status updated to Paid, but the confirmation email to ${booking.email} failed to send.`
+      }
+    }
   } catch (error) {
     console.error('Could not update ticket order', error)
     dashboardError.value = 'The ticket status was not changed. Check Firestore rules and try again.'

@@ -7,6 +7,7 @@ import {
   signOut,
 } from 'firebase/auth'
 import {
+  deleteDoc,
   collection,
   doc,
   getDoc,
@@ -209,6 +210,28 @@ async function adjustTicketQuantity(booking, delta) {
   } catch (error) {
     console.error('Could not update ticket quantity', error)
     dashboardError.value = 'The ticket quantity was not changed. Check Firestore rules and try again.'
+  } finally {
+    updatingIds.value = updatingIds.value.filter((id) => id !== booking.id)
+  }
+}
+async function deleteBooking(booking) {
+  const confirmed = window.confirm(
+    `Delete booking for ${booking.customer_name || 'this guest'}?\n` +
+      `Reference: #${booking.id.slice(0, 8).toUpperCase()}\n` +
+      `Tickets: ${booking.quantity} · ${formatCurrency(getOrderTotal(booking))}\n\n` +
+      `This cannot be undone.`,
+  )
+  if (!confirmed) return
+
+  dashboardError.value = ''
+  updatingIds.value = [...updatingIds.value, booking.id]
+
+  try {
+    await deleteDoc(doc(firestore, 'ticket_bookings', booking.id))
+    bookings.value = bookings.value.filter((item) => item.id !== booking.id)
+  } catch (error) {
+    console.error('Could not delete ticket order', error)
+    dashboardError.value = 'The ticket booking could not be deleted. Check Firestore rules and try again.'
   } finally {
     updatingIds.value = updatingIds.value.filter((id) => id !== booking.id)
   }
